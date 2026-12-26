@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141820" media="(prefers-color-scheme: dark)"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Command Center"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" type="image/png" href="icon-192.png"><link rel="manifest" href="app.webmanifest">
+<title>Command Center</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#0f172a;--ink2:#475569;--line:#cbd5e1;--brand:#2563eb;--bad:#b91c1c} :root[data-theme=dark]{--bg:#0b0e14;--card:#141820;--ink:#f1f5f9;--ink2:#a3afc0;--line:#334155;--brand:#3b74f0;--bad:#f87171}
+*{box-sizing:border-box} body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px} form,.wait{width:100%;max-width:360px;background:var(--card);border-radius:18px;padding:28px 24px;box-shadow:0 1px 3px rgba(15,23,42,.12)} [hidden]{display:none!important}
+h1{font-size:22px;line-height:1.3;margin:0 0 6px} p{margin:0;color:var(--ink2)} label{display:block;font-weight:600;margin:20px 0 6px} input{width:100%;height:50px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font:18px/1 ui-monospace,Consolas,Menlo,monospace;padding:0 14px} button{width:100%;height:50px;border:0;border-radius:12px;background:var(--brand);color:#fff;font:600 16px/1 inherit;font-family:inherit;margin-top:14px} button:disabled{opacity:.6} input:focus-visible,button:focus-visible{outline:3px solid var(--brand);outline-offset:2px} #say{min-height:24px;margin-top:12px;color:var(--bad)}
+</style>
+<script>try{var t=JSON.parse(localStorage.getItem('cc2.theme')||'null');document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(e){document.documentElement.dataset.theme='light'}</script>
+</head>
+<body>
+<div class="wait" id="wait"><p id="msg" role="status">Opening…</p><button type="button" id="again" hidden>Try again</button></div>
+<form id="f" hidden><h1>Command Center</h1><p>This phone needs the passcode once.</p><label for="p">Passcode</label><input id="p" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="go">Open</button><p id="say" role="alert"></p></form>
+<noscript>This page needs JavaScript.</noscript>
+<script>
+(function () {
+  'use strict';
+  /* page.bin = "CC1" + salt (16) + iv (12) + AES-256-GCM(gzip(page)).  The key comes from the passcode; only the key is kept on this phone, in a form that cannot be read back out. */
+  var $ = function (i) { return document.getElementById(i); }, ITER = 600000, S = crypto.subtle;
+  function db(mode, act) { return new Promise(function (ok, no) { var r = indexedDB.open('cc-lock', 1); r.onupgradeneeded = function () { r.result.createObjectStore('k'); }; r.onerror = function () { no(r.error); }; r.onsuccess = function () { var t = r.result.transaction('k', mode), q = act(t.objectStore('k')); t.oncomplete = function () { r.result.close(); ok(q.result); }; t.onerror = t.onabort = function () { r.result.close(); no(t.error); }; }; }); }
+  var kept = function () { return db('readonly', function (s) { return s.get('key'); }).catch(function () { return null; }); }, keep = function (v) { return db('readwrite', function (s) { return s.put(v, 'key'); }).catch(function () { }); };
+  var hex = function (b) { return Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join(''); };
+  function load() { return fetch('page.bin?v=' + Date.now(), { cache: 'no-store', credentials: 'omit' }).then(function (r) { if (!r.ok) throw new Error('net'); return r.arrayBuffer(); }).then(function (b) { b = new Uint8Array(b); if (b.length < 64 || String.fromCharCode(b[0], b[1], b[2]) !== 'CC1') throw new Error('net'); return { salt: b.slice(3, 19), iv: b.slice(19, 31), box: b.slice(31) }; }, function () { throw new Error('net'); }); }
+  function derive(code, salt) { return S.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']).then(function (k) { return S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations: ITER }, k, { name: 'AES-GCM', length: 256 }, false, ['decrypt']); }); }
+  function open(key, f) { return S.decrypt({ name: 'AES-GCM', iv: f.iv }, key, f.box).then(function (z) { return new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }); }
+  function show(html) { document.open(); document.write(html); document.close(); }
+  function fail(m) { $('msg').textContent = m; $('again').hidden = false; }
+  $('again').onclick = function () { location.reload(); };
+  if (!S || !self.DecompressionStream) { fail('This browser is too old for the page. It needs iOS 16.4 or a current Chrome.'); $('again').hidden = true; return; }
+  Promise.all([load(), kept()]).then(function (a) {
+    var f = a[0], k = a[1], ask = function () { $('wait').hidden = true; $('f').hidden = false; $('p').focus(); };
+    $('f').onsubmit = function (e) {
+      e.preventDefault(); var code = $('p').value.toLowerCase().replace(/[^a-z0-9]/g, ''); if (!code) return; $('go').disabled = true; $('say').textContent = ''; $('go').textContent = 'Opening…';
+      derive(code, f.salt).then(function (key) { return open(key, f).then(function (html) { return keep({ salt: hex(f.salt), key: key }).then(function () { show(html); }); }); }).catch(function () { $('go').disabled = false; $('go').textContent = 'Open'; $('say').textContent = 'That passcode does not open it. Check it and try again.'; $('p').select(); });
+    };
+    if (!k || k.salt !== hex(f.salt)) return ask();
+    return open(k.key, f).then(show, ask);
+  }).catch(function () { fail('No connection to the page right now.'); });
+})();
+</script>
+</body>
+</html>
